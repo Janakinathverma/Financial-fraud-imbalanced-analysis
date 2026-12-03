@@ -1,0 +1,28 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# IDE & OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Raw datasets & local SQLite databases
+data/*.csv
+data/*.db
+data/*.sqlite*
+
+# Heavy model binaries & prediction arrays (keep CSV reports in artifacts/reports/ tracked)
+artifacts/models/*.joblib
+artifacts/predictions/*.npy
+artifacts/predictions/*.pkl

@@ -274,7 +274,7 @@ with tab_api:
         try:
             resp = httpx.get(f"{API_URL}/health", timeout=5.0)
             st.json(resp.json())
-        except Exception as exc:
+        except (httpx.HTTPError, ValueError) as exc:
             st.error(f"Could not reach API at {API_URL}: {exc}")
 
     with st.form("predict_form"):
@@ -294,5 +294,5 @@ with tab_api:
                 st.json(resp.json())
             else:
                 st.warning(f"API returned {resp.status_code}: {resp.text}")
-        except Exception as exc:
+        except httpx.HTTPError as exc:
             st.error(f"Prediction request failed: {exc}")

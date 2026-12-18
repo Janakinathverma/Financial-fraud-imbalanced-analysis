@@ -23,7 +23,7 @@ DEFAULT_CONFIG_PATH = Path("configs/config.yaml")
 def load_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     path = Path(config_path)
     if path.exists():
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return yaml.safe_load(f) or {}
     return {}
 
@@ -172,7 +172,7 @@ def evaluate_temporal_drift(
         y_w = y_arr[start:end]
         p_w = p_arr[start:end]
         pr_w = pred_arr[start:end]
-        tn, fp, fn, tp = _binary_confusion_counts(y_w, pr_w)
+        _tn, fp, fn, tp = _binary_confusion_counts(y_w, pr_w)
 
         rows.append(
             {

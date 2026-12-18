@@ -24,34 +24,47 @@ class TimeSplitData:
     test_df: pd.DataFrame
 
 
-def add_domain_features(df: pd.DataFrame) -> pd.DataFrame:
+def add_domain_features(df: pd.DataFrame, inplace: bool = False) -> pd.DataFrame:
     """Create row-level, leakage-free domain features from step, amount, and tx_type."""
-    out = df.copy()
-    out["log_amount"] = np.log1p(np.clip(out["amount"].astype(float), a_min=0.0, a_max=None))
-    out["hour_of_day"] = (out["step"].astype(int) % 24).astype(float)
-    out["is_high_risk_type"] = out["tx_type"].isin(["TRANSFER", "CASH_OUT"]).astype(float)
+    out = df if inplace else df.copy()
+
+    # Accept API payload column name ("type") seamlessly if "tx_type" isn't present
+    if "tx_type" not in out.columns and "type" in out.columns:
+        out["tx_type"] = out["type"]
+
+    amount = out["amount"].to_numpy(dtype=np.float32, copy=False)
+    step = out["step"].to_numpy(dtype=np.int32, copy=False)
+
+    out["amount"] = amount
+    out["log_amount"] = np.log1p(np.clip(amount, a_min=0.0, a_max=None)).astype(np.float32)
+    out["hour_of_day"] = (step % 24).astype(np.float32)
+    out["is_high_risk_type"] = out["tx_type"].isin(["TRANSFER", "CASH_OUT"]).astype(np.float32)
     return out
 
 
-def load_transactions_ordered(db_path: str = "data/fraud_transactions.db") -> pd.DataFrame:
+def load_transactions_ordered(
+    db_path: str = "data/fraud_transactions.db",
+    include_ids: bool = True,
+) -> pd.DataFrame:
     """Load transactions from SQLite ordered strictly by step."""
     engine = get_engine(db_path)
-    stmt = (
-        select(
-            Transaction.step,
-            Transaction.tx_type,
-            Transaction.amount,
-            Transaction.name_orig,
-            Transaction.name_dest,
-            Transaction.is_fraud,
-        )
-        .order_by(Transaction.step.asc())
-    )
+
+    columns = [
+        Transaction.step,
+        Transaction.tx_type,
+        Transaction.amount,
+        Transaction.is_fraud,
+    ]
+    if include_ids:
+        columns.extend([Transaction.name_orig, Transaction.name_dest])
+
+    stmt = select(*columns).order_by(Transaction.step.asc())
     with engine.connect() as conn:
         df = pd.read_sql(stmt, conn)
 
-    df["step"] = pd.to_numeric(df["step"], errors="raise").astype(int)
-    df = add_domain_features(df)
+    df["step"] = pd.to_numeric(df["step"], errors="raise").astype(np.int32)
+    df["is_fraud"] = df["is_fraud"].astype(np.int8)
+    df = add_domain_features(df, inplace=True)
     return df.reset_index(drop=True)
 
 
@@ -64,14 +77,19 @@ def split_chronologically(
     if not (0.0 < train_frac < 1.0 and 0.0 < val_frac < 1.0 and train_frac + val_frac < 1.0):
         raise ValueError("train_frac and val_frac must be positive and sum to less than 1.0.")
 
-    df_sorted = df.sort_values(["step"], kind="mergesort").reset_index(drop=True)
+    # Skip expensive mergesort when SQLite already returned rows sorted by step
+    if not df["step"].is_monotonic_increasing:
+        df_sorted = df.sort_values(["step"], kind="mergesort").reset_index(drop=True)
+    else:
+        df_sorted = df
+
     n = len(df_sorted)
     train_end = int(n * train_frac)
     val_end = train_end + int(n * val_frac)
 
-    train_df = df_sorted.iloc[:train_end].copy()
-    val_df = df_sorted.iloc[train_end:val_end].copy()
-    test_df = df_sorted.iloc[val_end:].copy()
+    train_df = df_sorted.iloc[:train_end]
+    val_df = df_sorted.iloc[train_end:val_end]
+    test_df = df_sorted.iloc[val_end:].copy()  # only copy test_df if saved separately
 
     if not train_df.empty and not val_df.empty:
         assert train_df["step"].max() <= val_df["step"].min(), (
@@ -106,7 +124,14 @@ def build_preprocessor(
         categorical_pipeline = Pipeline(
             steps=[
                 ("imputer", SimpleImputer(strategy="most_frequent")),
-                ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+                (
+                    "onehot",
+                    OneHotEncoder(
+                        handle_unknown="ignore",
+                        sparse_output=False,
+                        dtype=np.float32,
+                    ),
+                ),
             ]
         )
         transformers.append(("cat", categorical_pipeline, categorical_features))
@@ -123,12 +148,12 @@ def prepare_model_matrices(
     """Fit preprocessor strictly on train_df, then transform train, val, and test."""
     preprocessor = build_preprocessor(numeric_features, categorical_features)
 
-    X_train = preprocessor.fit_transform(split.train_df)
-    X_val = preprocessor.transform(split.val_df)
-    X_test = preprocessor.transform(split.test_df)
+    X_train = np.asarray(preprocessor.fit_transform(split.train_df), dtype=np.float32)
+    X_val = np.asarray(preprocessor.transform(split.val_df), dtype=np.float32)
+    X_test = np.asarray(preprocessor.transform(split.test_df), dtype=np.float32)
 
-    y_train = split.train_df[target_col].to_numpy(dtype=int)
-    y_val = split.val_df[target_col].to_numpy(dtype=int)
-    y_test = split.test_df[target_col].to_numpy(dtype=int)
+    y_train = split.train_df[target_col].to_numpy(dtype=np.int8)
+    y_val = split.val_df[target_col].to_numpy(dtype=np.int8)
+    y_test = split.test_df[target_col].to_numpy(dtype=np.int8)
 
     return X_train, y_train, X_val, y_val, X_test, y_test, preprocessor

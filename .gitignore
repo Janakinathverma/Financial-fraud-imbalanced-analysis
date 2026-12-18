@@ -17,12 +17,26 @@ ENV/
 .DS_Store
 Thumbs.db
 
+# Testing & Linting caches
+.pytest_cache/
+.ruff_cache/
+
 # Raw datasets & local SQLite databases
 data/*.csv
 data/*.db
 data/*.sqlite*
 
-# Heavy model binaries & prediction arrays (keep CSV reports in artifacts/reports/ tracked)
+# MLflow tracking artifacts & backend DB
+mlruns/
+mlartifacts/
+mlflow.db
+mlflow.db-journal
+mlflow.db-wal
+mlflow.db-shm
+
+# Heavy model binaries, caches & prediction arrays (keep CSV reports in artifacts/reports/ tracked)
+artifacts/cache/
 artifacts/models/*.joblib
+artifacts/models/*.pkl
 artifacts/predictions/*.npy
 artifacts/predictions/*.pkl

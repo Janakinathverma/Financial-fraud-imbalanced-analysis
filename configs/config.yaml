@@ -1,0 +1,59 @@
+project:
+  name: "financial-fraud-imbalanced-analysis"
+  random_state: 42
+
+data:
+  raw_csv_path: "data/ledger.csv"
+  sqlite_db_path: "data/fraud_transactions.db"
+  table_name: "transactions"
+  target_col: "isFraud"
+  time_col: "step"
+  excluded_leakage_cols:
+    - "oldbalanceOrg"
+    - "newbalanceOrig"
+    - "oldbalanceDest"
+    - "newbalanceDest"
+
+split:
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+
+cost_matrix:
+  c_fn: 500.0   # Missed fraud (False Negative) cost
+  c_fp: 10.0    # False alarm (False Positive) cost
+
+models:
+  candidates:
+    - "logreg_unweighted"
+    - "logreg_balanced"
+    - "random_forest_balanced"
+    - "hist_gb_weighted"
+  hist_gb_params:
+    max_iter: 200
+    learning_rate: 0.05
+    max_depth: 6
+    random_state: 42
+  random_forest_params:
+    n_estimators: 200
+    max_depth: 12
+    class_weight: "balanced_subsample"
+    n_jobs: -1
+    random_state: 42
+
+mlflow:
+  tracking_uri: "sqlite:///mlflow.db"
+  experiment_name: "paysim-fraud-detection"
+  registered_model_name: "fraud-detector-prod"
+
+artifacts:
+  models_dir: "artifacts/models"
+  predictions_dir: "artifacts/predictions"
+  reports_dir: "artifacts/reports"
+  model_comparison_csv: "artifacts/reports/model_comparison.csv"
+  temporal_drift_csv: "artifacts/reports/temporal_drift.csv"
+  error_samples_csv: "artifacts/reports/error_samples.csv"
+
+monitoring:
+  psi_warning_threshold: 0.10
+  psi_alert_threshold: 0.25

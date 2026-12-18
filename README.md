@@ -1,5 +1,8 @@
 # Financial Fraud Detection & Imbalanced Anomaly Analysis
 
+[![MLOps CI Pipeline](https://github.com/Janakinathverma/Financial-fraud-imbalanced-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/Janakinathverma/Financial-fraud-imbalanced-analysis/actions/workflows/ci.yml)
+
+
 An end-to-end machine learning and data analysis pipeline investigating fraud detection on heavily imbalanced financial transactions (`~1.13%` positive class rate across 6.36M records). Built with **Python**, **SQLite**, **SQLAlchemy**, **Scikit-learn**, **Plotly**, and **Streamlit**.
 
 ## Key Investigations

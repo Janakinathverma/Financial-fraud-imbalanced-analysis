@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -9,12 +10,26 @@ from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 
 from sql.schema import Transaction, get_engine
 
 ENGINEERED_NUMERIC_FEATURES = ("amount", "log_amount", "hour_of_day", "is_high_risk_type")
 ENGINEERED_CATEGORICAL_FEATURES = ("tx_type",)
+KAGGLE_DATASET_SLUG = "ealaxi/paysim1"
+PAYSIM_CSV_NAME = "PS_20174392719_1491204439457_log.csv"
+
+PAYSIM_RENAME_MAP = {
+    "type": "tx_type",
+    "isFraud": "is_fraud",
+    "isFlaggedFraud": "is_flagged_fraud",
+    "nameOrig": "name_orig",
+    "oldbalanceOrg": "oldbalance_org",
+    "newbalanceOrig": "newbalance_orig",
+    "nameDest": "name_dest",
+    "oldbalanceDest": "oldbalance_dest",
+    "newbalanceDest": "newbalance_dest",
+}
 
 
 @dataclass
@@ -22,6 +37,60 @@ class TimeSplitData:
     train_df: pd.DataFrame
     val_df: pd.DataFrame
     test_df: pd.DataFrame
+
+
+def _download_paysim_csv(local_csv_path: str | Path = "data/ledger.csv") -> Path:
+    """Return local CSV if present; otherwise download PaySim dataset via kagglehub."""
+    local_path = Path(local_csv_path)
+    if local_path.exists():
+        return local_path
+
+    import kagglehub
+
+    dataset_dir = Path(kagglehub.dataset_download(KAGGLE_DATASET_SLUG))
+    expected_csv = dataset_dir / PAYSIM_CSV_NAME
+    if expected_csv.exists():
+        return expected_csv
+
+    csv_files = list(dataset_dir.glob("*.csv"))
+    if not csv_files:
+        raise FileNotFoundError(f"No CSV file found in downloaded dataset dir: {dataset_dir}")
+    return csv_files[0]
+
+
+def ensure_transactions_table_populated(
+    db_path: str = "data/fraud_transactions.db",
+    csv_path: str | Path = "data/ledger.csv",
+    chunksize: int = 100_000,
+) -> None:
+    """Ensure SQLite transactions table exists and has rows, downloading via kagglehub if needed."""
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    engine = get_engine(db_path)
+    table_name = Transaction.__tablename__
+
+    inspector = inspect(engine)
+    if inspector.has_table(table_name):
+        with engine.connect() as conn:
+            row_count = conn.execute(text(f"SELECT COUNT(*) FROM {table_name}")).scalar() or 0
+        if row_count > 0:
+            return
+
+    print(f"[preprocess] '{table_name}' missing/empty in {db_path}. Fetching PaySim dataset...")
+    source_csv = _download_paysim_csv(local_csv_path=csv_path)
+    print(f"[preprocess] Loading CSV into SQLite from: {source_csv}")
+
+    Transaction.metadata.create_all(engine)
+    schema_cols = [col.name for col in Transaction.__table__.columns if col.name != "id"]
+
+    total_rows = 0
+    for chunk in pd.read_csv(source_csv, chunksize=chunksize):
+        chunk = chunk.rename(columns=PAYSIM_RENAME_MAP)
+        keep_cols = [col for col in schema_cols if col in chunk.columns]
+        chunk[keep_cols].to_sql(table_name, engine, if_exists="append", index=False)
+        total_rows += len(chunk)
+        print(f"[preprocess] Inserted {total_rows:,} rows...")
+
+    print(f"[preprocess] Done! SQLite table '{table_name}' ready with {total_rows:,} rows.")
 
 
 def add_domain_features(df: pd.DataFrame, inplace: bool = False) -> pd.DataFrame:
@@ -45,8 +114,12 @@ def add_domain_features(df: pd.DataFrame, inplace: bool = False) -> pd.DataFrame
 def load_transactions_ordered(
     db_path: str = "data/fraud_transactions.db",
     include_ids: bool = True,
+    auto_download: bool = True,
 ) -> pd.DataFrame:
     """Load transactions from SQLite ordered strictly by step."""
+    if auto_download:
+        ensure_transactions_table_populated(db_path=db_path)
+
     engine = get_engine(db_path)
 
     columns = [
@@ -89,7 +162,7 @@ def split_chronologically(
 
     train_df = df_sorted.iloc[:train_end]
     val_df = df_sorted.iloc[train_end:val_end]
-    test_df = df_sorted.iloc[val_end:].copy()  # only copy test_df if saved separately
+    test_df = df_sorted.iloc[val_end:].copy()
 
     if not train_df.empty and not val_df.empty:
         assert train_df["step"].max() <= val_df["step"].min(), (

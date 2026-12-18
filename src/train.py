@@ -312,7 +312,11 @@ def train_and_predict(
                         "test_roc_auc": test_roc_auc,
                     }
                 )
-                mlflow.sklearn.log_model(estimator, artifact_path=name)
+                mlflow.sklearn.log_model(
+                    estimator,
+                    name=name,
+                    skops_trusted_types=["sklearn.tree._tree.Tree"],
+                )
 
                 predictions[name] = {
                     "val_probs": val_probs,

@@ -31,7 +31,7 @@ jobs:
       - name: Run unit & API tests
         run: python -m pytest tests/ -v
 
-  docker-build-check:
+  docker-build-and-push:
     runs-on: ubuntu-latest
     needs: lint-and-test
 
@@ -39,5 +39,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify Docker image builds
-        run: docker build -t fraud-detection-api:ci .
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+
+      - name: Build and push Docker image
+        run: |
+          IMAGE="jnv007/financial-fraud-imbalanced-analysis"
+          docker build -t "$IMAGE:latest" -t "$IMAGE:${{ github.sha }}" .
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            docker push "$IMAGE:latest"
+            docker push "$IMAGE:${{ github.sha }}"
+          fi

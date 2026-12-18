@@ -4,8 +4,9 @@ import argparse
 import hashlib
 import json
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import joblib
 import mlflow
@@ -18,6 +19,8 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.utils.class_weight import compute_sample_weight
 
 from src.preprocess import (
+    ENGINEERED_CATEGORICAL_FEATURES,
+    ENGINEERED_NUMERIC_FEATURES,
     load_transactions_ordered,
     prepare_model_matrices,
     split_chronologically,
@@ -30,7 +33,7 @@ RANDOM_STATE = 42
 def load_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     path = Path(config_path)
     if path.exists():
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return yaml.safe_load(f) or {}
     return {}
 
@@ -46,9 +49,9 @@ def build_models(
     rf_cfg = models_cfg.get("random_forest_params", {})
     hgb_cfg = models_cfg.get("hist_gb_params", {})
 
-    sample_weight_train = compute_sample_weight(class_weight="balanced", y=y_train).astype(
-        np.float32
-    )
+    sample_weight_train = compute_sample_weight(
+        class_weight="balanced", y=y_train
+    ).astype(np.float32)
 
     all_models: dict[str, tuple[Any, np.ndarray | None]] = {
         "logreg_unweighted": (
@@ -156,9 +159,9 @@ def _load_or_prepare_data(
     )
 
     # Downcast to float32 to cut memory footprint and speed up fitting/inference
-    X_train = X_train.astype(np.float32)
-    X_val = X_val.astype(np.float32)
-    X_test = X_test.astype(np.float32)
+    X_train = np.asarray(X_train, dtype=np.float32)
+    X_val = np.asarray(X_val, dtype=np.float32)
+    X_test = np.asarray(X_test, dtype=np.float32)
     test_df = split.test_df
 
     if use_cache:
@@ -182,8 +185,8 @@ def _load_or_prepare_data(
 
 def train_and_predict(
     db_path: str | None = None,
-    numeric_features: Sequence[str] = ("amount",),
-    categorical_features: Sequence[str] | None = None,
+    numeric_features: Sequence[str] = ENGINEERED_NUMERIC_FEATURES,
+    categorical_features: Sequence[str] | None = ENGINEERED_CATEGORICAL_FEATURES,
     artifacts_dir: str = "artifacts",
     config_path: str | Path = DEFAULT_CONFIG_PATH,
     use_cache: bool = True,
@@ -231,4 +234,136 @@ def train_and_predict(
     )
     data_load_sec = round(time.perf_counter() - data_start, 3)
 
-    joblib.dump
+    joblib.dump(preprocessor, models_dir / "preprocessor.joblib")
+    np.save(preds_dir / "y_val.npy", y_val)
+    np.save(preds_dir / "y_test.npy", y_test)
+    test_df.to_pickle(preds_dir / "test_df.pkl")
+
+    models = build_models(y_train=y_train, cfg=cfg, random_state=random_state)
+    predictions: dict[str, dict[str, np.ndarray]] = {}
+    trained_names: list[str] = []
+    timings: dict[str, dict[str, float]] = {}
+
+    with mlflow.start_run(run_name="fraud-training-pipeline"):
+        mlflow.log_params(
+            {
+                "random_state": random_state,
+                "numeric_features": ",".join(numeric_features),
+                "categorical_features": ",".join(categorical_features or []),
+                "train_rows": int(len(y_train)),
+                "val_rows": int(len(y_val)),
+                "test_rows": int(len(y_test)),
+                "use_cache": use_cache,
+                "cache_hit": cache_hit,
+            }
+        )
+        mlflow.log_metric("data_load_preprocess_sec", data_load_sec)
+
+        for name, (estimator, fit_sample_weight) in models.items():
+            model_path = models_dir / f"{name}.joblib"
+            val_probs_path = preds_dir / f"{name}_val_probs.npy"
+            test_probs_path = preds_dir / f"{name}_test_probs.npy"
+
+            if (
+                skip_existing
+                and model_path.exists()
+                and val_probs_path.exists()
+                and test_probs_path.exists()
+            ):
+                predictions[name] = {
+                    "val_probs": np.load(val_probs_path),
+                    "test_probs": np.load(test_probs_path),
+                }
+                trained_names.append(name)
+                timings[name] = {"fit_time_sec": 0.0, "predict_time_sec": 0.0}
+                print(f"[train] Skipping existing model: {name}")
+                continue
+
+            with mlflow.start_run(run_name=name, nested=True):
+                fit_start = time.perf_counter()
+                if fit_sample_weight is not None:
+                    estimator.fit(X_train, y_train, sample_weight=fit_sample_weight)
+                else:
+                    estimator.fit(X_train, y_train)
+                fit_time_sec = round(time.perf_counter() - fit_start, 3)
+
+                pred_start = time.perf_counter()
+                val_probs = estimator.predict_proba(X_val)[:, 1]
+                test_probs = estimator.predict_proba(X_test)[:, 1]
+                predict_time_sec = round(time.perf_counter() - pred_start, 3)
+
+                val_pr_auc = float(average_precision_score(y_val, val_probs))
+                val_roc_auc = float(roc_auc_score(y_val, val_probs))
+                test_pr_auc = float(average_precision_score(y_test, test_probs))
+                test_roc_auc = float(roc_auc_score(y_test, test_probs))
+
+                joblib.dump(estimator, model_path)
+                np.save(val_probs_path, val_probs)
+                np.save(test_probs_path, test_probs)
+
+                mlflow.log_params(estimator.get_params())
+                mlflow.log_metrics(
+                    {
+                        "fit_time_sec": fit_time_sec,
+                        "predict_time_sec": predict_time_sec,
+                        "val_pr_auc": val_pr_auc,
+                        "val_roc_auc": val_roc_auc,
+                        "test_pr_auc": test_pr_auc,
+                        "test_roc_auc": test_roc_auc,
+                    }
+                )
+                mlflow.sklearn.log_model(estimator, artifact_path=name)
+
+                predictions[name] = {
+                    "val_probs": val_probs,
+                    "test_probs": test_probs,
+                }
+                trained_names.append(name)
+                timings[name] = {
+                    "fit_time_sec": fit_time_sec,
+                    "predict_time_sec": predict_time_sec,
+                }
+                print(
+                    f"[train] {name}: fit={fit_time_sec}s | pred={predict_time_sec}s | "
+                    f"val_PR_AUC={val_pr_auc:.4f} | test_PR_AUC={test_pr_auc:.4f}"
+                )
+
+        total_time_sec = round(time.perf_counter() - pipeline_start, 3)
+        mlflow.log_metric("total_pipeline_sec", total_time_sec)
+
+        metadata = {
+            "random_state": random_state,
+            "numeric_features": list(numeric_features),
+            "categorical_features": list(categorical_features or []),
+            "models": trained_names,
+            "train_rows": int(len(y_train)),
+            "val_rows": int(len(y_val)),
+            "test_rows": int(len(y_test)),
+            "train_fraud_rate": float(np.mean(y_train)) if len(y_train) else 0.0,
+            "cache_hit": cache_hit,
+            "data_load_preprocess_sec": data_load_sec,
+            "total_pipeline_sec": total_time_sec,
+            "model_timings": timings,
+        }
+        metadata_path = out_dir / "run_metadata.json"
+        with open(metadata_path, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
+        mlflow.log_artifact(str(metadata_path))
+
+    return predictions
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train fraud detection models with MLOps.")
+    parser.add_argument("--no-cache", action="store_true", help="Disable prepared data cache.")
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="Skip models whose joblib and probability files already exist.",
+    )
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    train_and_predict(use_cache=not args.no_cache, skip_existing=args.skip_existing)

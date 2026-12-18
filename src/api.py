@@ -7,7 +7,6 @@ import yaml
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-
 CONFIG_PATH = Path("configs/config.yaml")
 DEFAULT_THRESHOLD = 0.50
 

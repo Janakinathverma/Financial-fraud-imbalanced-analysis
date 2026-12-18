@@ -11,7 +11,11 @@ import mlflow
 import numpy as np
 import pandas as pd
 import yaml
-from sklearn.metrics import average_precision_score, precision_recall_curve, roc_auc_score
+from sklearn.metrics import (
+    average_precision_score,
+    precision_recall_curve,
+    roc_auc_score,
+)
 
 DEFAULT_CONFIG_PATH = Path("configs/config.yaml")
 
@@ -179,7 +183,7 @@ def evaluate_temporal_drift(
                 "end_step": int(step_arr[start:end].max())
                 if step_arr is not None and len(y_w)
                 else 0,
-                "n_rows": int(len(y_w)),
+                "n_rows": len(y_w),
                 "fraud_rate": float(np.mean(y_w)) if len(y_w) else 0.0,
                 "mean_pred_prob": float(np.mean(p_w)) if len(p_w) else 0.0,
                 "pr_auc": float(average_precision_score(y_w, p_w)) if np.any(y_w == 1) else np.nan,

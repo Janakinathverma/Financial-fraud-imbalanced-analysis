@@ -1,0 +1,8 @@
+{
+  "best_model": "hist_gb_weighted",
+  "tuned_threshold_tau": 0.9800000190734863,
+  "test_pr_auc": 0.4053065110413453,
+  "test_expected_cost": 1201350.0,
+  "cost_fn": 500.0,
+  "cost_fp": 10.0
+}

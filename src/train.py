@@ -315,7 +315,8 @@ def train_and_predict(
                 mlflow.sklearn.log_model(
                     estimator,
                     name=name,
-                    skops_trusted_types=["sklearn.tree._tree.Tree"],
+                    skops_trusted_types=["sklearn.tree._tree.Tree",
+                                         "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"],
                 )
 
                 predictions[name] = {

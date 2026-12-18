@@ -4,13 +4,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import yaml
+from sqlalchemy import select
+
+from sql.schema import Transaction, get_engine
+from src.preprocess import ensure_transactions_table_populated
 
 CONFIG_PATH = Path("configs/config.yaml")
 
 
 def load_config() -> dict:
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        return yaml.safe_load(f) or {}
 
 
 def calculate_psi(expected: np.ndarray, actual: np.ndarray, bins: int = 10) -> float:
@@ -66,25 +70,35 @@ def main() -> None:
     warning_th = float(mon_cfg.get("psi_warning_threshold", 0.10))
     alert_th = float(mon_cfg.get("psi_alert_threshold", 0.25))
 
-    raw_csv = Path(cfg["data"]["raw_csv_path"])
-    if not raw_csv.exists():
-        print(f"[monitor] Dataset not found at {raw_csv}. Exiting.")
+    db_path = cfg.get("data", {}).get("sqlite_db_path", "data/fraud_transactions.db")
+    ensure_transactions_table_populated(db_path=db_path)
+
+    engine = get_engine(db_path)
+    stmt = select(Transaction.step, Transaction.amount).order_by(Transaction.step.asc())
+    with engine.connect() as conn:
+        df = pd.read_sql(stmt, conn)
+
+    if df.empty:
+        print(f"[monitor] No rows found in SQLite DB at {db_path}. Exiting.")
         sys.exit(1)
 
-    df = pd.read_csv(raw_csv, usecols=["step", "amount"]).sort_values("step")
-    split_idx = int(len(df) * cfg["split"]["train_ratio"])
+    df["log_amount"] = np.log1p(np.clip(df["amount"].to_numpy(dtype=np.float32), 0.0, None))
+    df["hour_of_day"] = df["step"] % 24
+
+    train_ratio = float(cfg.get("split", {}).get("train_ratio", 0.70))
+    split_idx = int(len(df) * train_ratio)
     ref_df = df.iloc[:split_idx]
     cur_df = df.iloc[split_idx:]
 
     report_df = evaluate_drift(
         ref_df,
         cur_df,
-        numeric_cols=["amount", "step"],
+        numeric_cols=["amount", "log_amount", "hour_of_day"],
         warning_threshold=warning_th,
         alert_threshold=alert_th,
     )
 
-    reports_dir = Path(cfg["artifacts"]["reports_dir"])
+    reports_dir = Path(cfg.get("artifacts", {}).get("reports_dir", "artifacts/reports"))
     reports_dir.mkdir(parents=True, exist_ok=True)
     out_path = reports_dir / "drift_psi_report.csv"
     report_df.to_csv(out_path, index=False)

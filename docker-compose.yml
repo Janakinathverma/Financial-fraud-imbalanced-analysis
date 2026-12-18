@@ -1,32 +1,6 @@
-
-version: '3.8'
 services:
-  api:
-    build: .
-    container_name: fraud-api
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./artifacts:/app/artifacts
-      - ./configs:/app/configs
-      - ./mlflow.db:/app/mlflow.db
-      - ./mlruns:/app/mlruns
-    command: uvicorn src.api:app --host 0.0.0.0 --port 8000
-
-  dashboard:
-    build: .
-    container_name: fraud-dashboard
-    ports:
-      - "8501:8501"
-    volumes:
-      - ./artifacts:/app/artifacts
-      - ./configs:/app/configs
-    command: streamlit run src/app.py --server.port 8501 --server.address 0.0.0.0
-    depends_on:
-      - api
-
   mlflow:
-    build: .
+    image: jnv007/financial-fraud-imbalanced-analysis:latest
     container_name: fraud-mlflow
     ports:
       - "5000:5000"
@@ -39,3 +13,31 @@ services:
       --default-artifact-root ./mlruns
       --host 0.0.0.0
       --port 5000
+    restart: unless-stopped
+
+  api:
+    image: jnv007/financial-fraud-imbalanced-analysis:latest
+    container_name: fraud-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./configs:/app/configs
+      - ./mlflow.db:/app/mlflow.db
+      - ./mlruns:/app/mlruns
+    command: uvicorn src.api:app --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+
+  dashboard:
+    image: jnv007/financial-fraud-imbalanced-analysis:latest
+    container_name: fraud-dashboard
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./configs:/app/configs
+      - ./data:/app/data
+    command: streamlit run src/app.py --server.port 8501 --server.address 0.0.0.0
+    depends_on:
+      - api
+    restart: unless-stopped

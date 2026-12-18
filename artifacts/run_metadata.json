@@ -1,0 +1,43 @@
+{
+  "random_state": 42,
+  "numeric_features": [
+    "amount",
+    "log_amount",
+    "hour_of_day",
+    "is_high_risk_type"
+  ],
+  "categorical_features": [
+    "tx_type"
+  ],
+  "models": [
+    "logreg_unweighted",
+    "logreg_balanced",
+    "random_forest_balanced",
+    "hist_gb_weighted"
+  ],
+  "train_rows": 4453834,
+  "val_rows": 954393,
+  "test_rows": 954393,
+  "train_fraud_rate": 0.000817946964345775,
+  "cache_hit": true,
+  "data_load_preprocess_sec": 0.809,
+  "total_pipeline_sec": 1.789,
+  "model_timings": {
+    "logreg_unweighted": {
+      "fit_time_sec": 0.0,
+      "predict_time_sec": 0.0
+    },
+    "logreg_balanced": {
+      "fit_time_sec": 0.0,
+      "predict_time_sec": 0.0
+    },
+    "random_forest_balanced": {
+      "fit_time_sec": 0.0,
+      "predict_time_sec": 0.0
+    },
+    "hist_gb_weighted": {
+      "fit_time_sec": 0.0,
+      "predict_time_sec": 0.0
+    }
+  }
+}
